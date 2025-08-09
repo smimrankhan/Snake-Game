@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Snake — by Imran</title>
+  <style>
+    :root{
+      --bg:#0f1720; --panel:#0b1320; --accent:#10b981; --accent-dark:#059669; --muted:#94a3b8; --danger:#ef4444;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#071025 0%, #07162a 100%);color:#e6eef6}
+    .wrap{width:min(920px,95vw);display:grid;grid-template-columns:1fr 320px;gap:20px;padding:28px}
+    @media (max-width:900px){.wrap{grid-template-columns:1fr;} }
+
+    /* Game panel */
+    .game-card{background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));border-radius:12px;padding:14px;box-shadow:0 6px 22px rgba(2,6,23,0.6);display:flex;flex-direction:column;align-items:center}
+    canvas{background:#020617;border-radius:8px;display:block;width:100%;height:auto;max-height:640px}
+
+    /* Side panel */
+    .panel{background:linear-gradient(180deg,var(--panel), rgba(255,255,255,0.02));padding:16px;border-radius:12px;min-height:220px}
+    .row{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0 0 6px 0}
+    .muted{color:var(--muted);font-size:13px}
+    .big{font-size:24px;font-weight:600}
+    button{background:var(--accent);border:none;color:#021018;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:600}
+    button.alt{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--accent);}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+
+    /* tiny footer */
+    footer{grid-column:1/-1;text-align:center;color:var(--muted);font-size:13px;margin-top:12px}
+
+    .hint{font-size:13px;color:var(--muted);}
+    .kbd{background:rgba(255,255,255,0.04);padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.02);font-weight:600}
+
+    .score{display:flex;gap:12px;align-items:center}
+    .pill{background:rgba(255,255,255,0.02);padding:6px 10px;border-radius:999px;font-weight:700}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game-card">
+      <div style="width:100%;display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <div>
+          <h1>Snake — Play in Browser</h1>
+          <div class="muted">Use Arrow keys / WASD — Space to Pause</div>
+        </div>
+        <div class="score">
+          <div class="pill">Score: <span id="score">0</span></div>
+          <div class="pill">High: <span id="high">0</span></div>
+        </div>
+      </div>
+
+      <!-- Canvas (game) -->
+      <canvas id="game" width="640" height="480"></canvas>
+
+      <div style="width:100%;display:flex;gap:8px;justify-content:center;margin-top:12px">
+        <button id="btn-restart">Restart</button>
+        <button id="btn-speed" class="alt">Speed: Normal</button>
+        <button id="btn-sound" class="alt">Sound: On</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <div>
+          <div class="muted">Difficulty</div>
+          <div class="big" id="difficulty">Normal</div>
+        </div>
+        <div style="text-align:right">
+          <div class="muted">Grid</div>
+          <div class="kbd">20 × 15</div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <div class="muted">Controls</div>
+          <div class="hint">Arrow keys or WASD to move. Space to pause. R to restart.</div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <div class="muted">Touch / Mobile</div>
+          <div class="hint">Swipe on the canvas to change direction.</div>
+        </div>
+      </div>
+
+      <div style="margin-top:16px">
+        <div class="muted">About</div>
+        <p class="hint" style="margin-top:6px">This is a small, responsive Snake game implemented in a single HTML file. It remembers your high score using localStorage.</p>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="muted">Tips</div>
+        <ul class="hint">
+          <li>Don't reverse direction directly (e.g. left -> right) — you'll die.</li>
+          <li>Eat food to grow. Speed increases slightly with score.</li>
+        </ul>
+      </div>
+    </div>
+
+    <footer>Made for you, Imran — open this file in your browser to play.</footer>
+  </div>
+
+  <script>
+    // --- Config
+    const CANVAS = document.getElementById('game');
+    const ctx = CANVAS.getContext('2d');
+    const SCORE_LABEL = document.getElementById('score');
+    const HIGH_LABEL = document.getElementById('high');
+    const DIFF_LABEL = document.getElementById('difficulty');
+    const BTN_RESTART = document.getElementById('btn-restart');
+    const BTN_SPEED = document.getElementById('btn-speed');
+    const BTN_SOUND = document.getElementById('btn-sound');
+
+    // grid size (cells)
+    let COLS = 32; // default responsive
+    let ROWS = 24;
+    let CELL = 20; // pixels per cell (will scale canvas)
+
+    // game state
+    let snake = [];
+    let dir = {x:1,y:0};
+    let nextDir = null;
+    let food = null;
+    let score = 0;
+    let high = parseInt(localStorage.getItem('snake_highscore')||'0',10);
+    let gameOver = false;
+    let paused = false;
+
+    // speed states (ms per move)
+    const SPEEDS = {Slow:140, Normal:100, Fast:70};
+    let speedNames = Object.keys(SPEEDS);
+    let speedIndex = 1; // Normal
+    let tickMs = SPEEDS[speedNames[speedIndex]];
+
+    // declare lastTick early to avoid TDZ errors when reset() runs during initialization
+    let lastTick = performance.now();
+
+    // sound toggle
+    let soundOn = true;
+
+    HIGH_LABEL.textContent = high;
+    DIFF_LABEL.textContent = speedNames[speedIndex];
+
+    // responsive canvas size
+    function resizeGrid(){
+      // Set COLS & ROWS based on canvas CSS width while keeping CELL near 20
+      const maxWidth = Math.min(800, window.innerWidth*0.6);
+      const width = Math.max(320, maxWidth);
+      // keep CELL 20, compute cols based on desired canvas width
+      CELL = 20;
+      COLS = Math.floor(640 / CELL);
+      ROWS = Math.floor(480 / CELL);
+      CANVAS.width = COLS * CELL;
+      CANVAS.height = ROWS * CELL;
+      CANVAS.style.maxWidth = '100%';
+    }
+    resizeGrid();
+    window.addEventListener('resize', resizeGrid);
+
+    function randomCell(){
+      return {x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS)};
+    }
+
+    function placeFood(){
+      let pos;
+      while(true){
+        pos = randomCell();
+        if(!snake.some(p=>p.x===pos.x && p.y===pos.y)) break;
+      }
+      food = pos;
+    }
+
+    function reset(){
+      score = 0;
+      SCORE_LABEL.textContent = score;
+      gameOver = false;
+      paused = false;
+      dir = {x:1,y:0}; nextDir = null;
+      snake = [];
+      const midX = Math.floor(COLS/2);
+      const midY = Math.floor(ROWS/2);
+      for(let i=0;i<4;i++) snake.push({x:midX-i,y:midY});
+      placeFood();
+      // align lastTick so the game loop waits a full tick after reset
+      lastTick = performance.now();
+    }
+
+    // initialize
+    reset();
+
+    // Game loop using requestAnimationFrame but move only at tickMs intervals
+    function loop(now){
+      if(!paused && !gameOver && now - lastTick >= tickMs){
+        step();
+        lastTick = now;
+      }
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    function step(){
+      if(nextDir){
+        // ignore reversing directly
+        if(!(nextDir.x === -dir.x && nextDir.y === -dir.y)) dir = nextDir;
+        nextDir = null;
+      }
+      const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+      // wrap around
+      head.x = (head.x + COLS) % COLS;
+      head.y = (head.y + ROWS) % ROWS;
+
+      // self-collision
+      if(snake.some(p => p.x===head.x && p.y===head.y)){
+        gameOver = true;
+        if(soundOn) playSound('die');
+        // update high
+        if(score>high){ high = score; localStorage.setItem('snake_highscore', String(high)); HIGH_LABEL.textContent = high; }
+        return;
+      }
+
+      snake.unshift(head);
+      // food?
+      if(head.x===food.x && head.y===food.y){
+        score += 1;
+        SCORE_LABEL.textContent = score;
+        placeFood();
+        if(soundOn) playSound('eat');
+        // speed up slightly every 5 points
+        if(score % 5 === 0 && speedIndex < Object.keys(SPEEDS).length-1){
+          speedIndex = Math.min(speedIndex+1, Object.keys(SPEEDS).length-1);
+          tickMs = SPEEDS[speedNames[speedIndex]];
+          DIFF_LABEL.textContent = speedNames[speedIndex];
+          BTN_SPEED.textContent = 'Speed: ' + speedNames[speedIndex];
+        }
+      } else {
+        snake.pop();
+      }
+    }
+
+    function render(){
+      // clear
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0,0,CANVAS.width,CANVAS.height);
+
+      // grid subtle
+      ctx.strokeStyle = 'rgba(255,255,255,0.02)';
+      ctx.lineWidth = 1;
+      for(let x=0;x<=COLS;x++){
+        ctx.beginPath(); ctx.moveTo(x*CELL,0); ctx.lineTo(x*CELL,CANVAS.height); ctx.stroke();
+      }
+      for(let y=0;y<=ROWS;y++){
+        ctx.beginPath(); ctx.moveTo(0,y*CELL); ctx.lineTo(CANVAS.width,y*CELL); ctx.stroke();
+      }
+
+      // food
+      if(food){
+        drawRect(food.x, food.y, CELL, CELL, '#ef4444');
+        // small shine
+        drawRect(food.x, food.y, CELL*0.5, CELL*0.5, 'rgba(255,255,255,0.12)', CELL*0.25);
+      }
+
+      // snake
+      for(let i=snake.length-1;i>=0;i--){
+        const p = snake[i];
+        const t = i===0 ? '#10b981' : (i%2? '#064e3b' : '#047857');
+        drawRect(p.x, p.y, CELL, CELL, t);
+        if(i===0){
+          // eye
+          const eyeX = p.x*CELL + (dir.x>0? CELL*0.6 : dir.x<0? CELL*0.2 : CELL*0.45);
+          const eyeY = p.y*CELL + (dir.y>0? CELL*0.6 : dir.y<0? CELL*0.2 : CELL*0.3);
+          ctx.fillStyle = '#071016'; ctx.fillRect(eyeX, eyeY, CELL*0.12, CELL*0.12);
+        }
+      }
+
+      // overlay messages
+      if(paused){
+        drawCenteredText('PAUSED — Press Space to resume', '#94a3b8');
+      }
+      if(gameOver){
+        drawCenteredText('GAME OVER — Press R to restart', '#ef4444');
+      }
+    }
+
+    function drawRect(gridX, gridY, w, h, color, offset=0){
+      ctx.fillStyle = color;
+      ctx.fillRect(gridX*CELL + offset, gridY*CELL + offset, w, h);
+    }
+    function drawCenteredText(text, color){
+      ctx.fillStyle = 'rgba(2,6,23,0.6)';
+      ctx.fillRect(CANVAS.width/2 - 220, CANVAS.height/2 - 36, 440, 72);
+      ctx.fillStyle = color;
+      ctx.font = '18px Inter, Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, CANVAS.width/2, CANVAS.height/2+6);
+    }
+
+    // Input handlers
+    window.addEventListener('keydown', (e)=>{
+      if(e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') nextDir = {x:0,y:-1};
+      if(e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') nextDir = {x:0,y:1};
+      if(e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') nextDir = {x:-1,y:0};
+      if(e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') nextDir = {x:1,y:0};
+      if(e.key === ' '){ paused = !paused; }
+      if(e.key === 'r' || e.key === 'R'){ reset(); }
+    });
+
+    // touch swipe support
+    let touchStart = null;
+    CANVAS.addEventListener('touchstart', (e)=>{ touchStart = e.touches[0]; });
+    CANVAS.addEventListener('touchmove', (e)=>{ if(!touchStart) return; const t = e.touches[0]; const dx = t.clientX - touchStart.clientX; const dy = t.clientY - touchStart.clientY; if(Math.abs(dx) > 20 || Math.abs(dy) > 20){ if(Math.abs(dx) > Math.abs(dy)){ nextDir = dx>0?{x:1,y:0}:{x:-1,y:0}; } else { nextDir = dy>0?{x:0,y:1}:{x:0,y:-1}; } touchStart = null; } });
+    CANVAS.addEventListener('touchend', ()=>{ touchStart = null; });
+
+    // UI buttons
+    BTN_RESTART.addEventListener('click', ()=> reset());
+    BTN_SPEED.addEventListener('click', ()=>{
+      speedIndex = (speedIndex + 1) % speedNames.length;
+      tickMs = SPEEDS[speedNames[speedIndex]];
+      DIFF_LABEL.textContent = speedNames[speedIndex];
+      BTN_SPEED.textContent = 'Speed: ' + speedNames[speedIndex];
+    });
+    BTN_SOUND.addEventListener('click', ()=>{ soundOn = !soundOn; BTN_SOUND.textContent = 'Sound: ' + (soundOn? 'On':'Off'); });
+
+    // simple sounds using WebAudio
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(type){
+      if(!soundOn) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.connect(g); g.connect(audioCtx.destination);
+      if(type==='eat'){ o.frequency.value = 700; g.gain.value = 0.04; o.type='sine'; o.start(); o.stop(audioCtx.currentTime+0.06);} 
+      if(type==='die'){ o.frequency.value = 120; g.gain.value = 0.08; o.type='square'; o.start(); o.stop(audioCtx.currentTime+0.22);} 
+    }
+
+    // Start loop
+    requestAnimationFrame(loop);
+
+    // Expose tiny helpers for debugging in console
+    window.snakeGame = {reset, step, getState: ()=>({snake,food,score,high,gameOver,paused})};
+  </script>
+</body>
+</html>
